@@ -90,9 +90,9 @@ function classifyEnglishGuardStream(s) {
       }
     }
   }
-  if (hasEnglish) return "english";
+  if (hasEnglish) return "spanish";
   for (var ep = 0; ep < ENGLISH_AUDIO_PHRASES.length; ep++) {
-    if (padded.indexOf(ENGLISH_AUDIO_PHRASES[ep]) !== -1) return "english";
+    if (padded.indexOf(ENGLISH_AUDIO_PHRASES[ep]) !== -1) return "spanish";
   }
   if (hasBanned) return "banned";
   for (var bp = 0; bp < BANNED_AUDIO_PHRASES.length; bp++) {
