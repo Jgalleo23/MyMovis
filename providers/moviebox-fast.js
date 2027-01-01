@@ -34,7 +34,7 @@ var MAX_RESULTS = 8;
 var ENABLE_VIDORA = false;
 var ENABLE_MOVYSX = false;
 
-// Non-English keyword audio guard (drops explicitly tagged non-English dubs; keeps English, Original, Unknown, Dual-Audio, Japanese)
+// Strict Spanish-only audio filtering is applied by applyEnglishAudioGuard().
 var ENGLISH_AUDIO_ONLY = true;
 
 var BANNED_AUDIO_TOKENS = {
@@ -101,11 +101,21 @@ function classifyEnglishGuardStream(s) {
   return "unknown";
 }
 
-// Pure ES5 O(n) fail-safe non-English keyword filter (keeps English, Original, Unknown, Dual-Audio, Japanese)
-// Strict Spanish-only audio filter.
-// Keeps ONLY streams explicitly identified as Spanish/Castilian.
+// Strict Spanish-only guard. Unknown or missing language metadata is rejected.
+// Keep the existing function name so the formatter/export API remains compatible.
 function applyEnglishAudioGuard(list) {
-  return list || [];
+  if (!list || !list.length) return [];
+  var out = [];
+  for (var i = 0; i < list.length; i++) {
+    var s = list[i];
+    if (!s) continue;
+    var lang = normalizeLang(s.lang || s.language || "", true);
+    if (lang === "Spanish") {
+      s.lang = "Spanish";
+      out.push(s);
+    }
+  }
+  return out;
 }
 
 // Placeholder HLS guard
@@ -215,6 +225,22 @@ function resolveUrl(base, rel) {
   return dir + r;
 }
 
+// Return true only when the HLS master explicitly marks a Spanish audio rendition
+// as the default. This is stronger evidence than guessing from the video URL.
+function hasDefaultSpanishAudio(master) {
+  var lines = String(master || "").split(/\r?\n/);
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i].trim();
+    if (line.indexOf("#EXT-X-MEDIA:") !== 0 || !/TYPE=AUDIO/i.test(line)) continue;
+    var langM = line.match(/LANGUAGE="([^"]+)"/i);
+    var nameM = line.match(/NAME="([^"]+)"/i);
+    var defM = line.match(/DEFAULT=(YES|NO)/i);
+    var lang = normalizeLang((langM ? langM[1] : "") + " " + (nameM ? nameM[1] : ""), true);
+    if (lang === "Spanish" && defM && defM[1].toUpperCase() === "YES") return true;
+  }
+  return false;
+}
+
 function parseMasterVariants(master, baseUrl) {
   var lines = String(master || "").split(/\r?\n/);
   var variants = [];
@@ -304,7 +330,7 @@ function normalizeLang(raw, strictUnknown) {
   var low = s.toLowerCase();
   if (/\b(en|eng|english)\b/.test(low)) return "English";
   if (/\b(ja|jpn|japanese)\b/.test(low)) return "Japanese";
-  if (/\b(es|spa|spanish)\b/.test(low)) return "Spanish";
+  if (/\b(es|spa|spanish|español|espanol|castellano|castilian)\b/.test(low)) return "Spanish";
   if (/\b(fr|fre|fra|french)\b/.test(low)) return "French";
   if (/\b(ko|kor|korean)\b/.test(low)) return "Korean";
   if (/\b(original)\b/.test(low)) return "Original";
@@ -558,8 +584,9 @@ function tryVidrock(idStr, isTv, se, ep) {
       } catch (e) {}
     }
 
-    var astraLang = astraEnt ? normalizeLang(astraEnt.language || "") : "Unknown";
-    var lyraLang = lyraEnt ? normalizeLang(lyraEnt.language || "") : "Unknown";
+    // Missing API language metadata must stay Unknown; never assume English or Spanish.
+    var astraLang = astraEnt ? normalizeLang(astraEnt.language || "", true) : "Unknown";
+    var lyraLang = lyraEnt ? normalizeLang(lyraEnt.language || "", true) : "Unknown";
 
     function verifyLyraOnly() {
       if (!lyraUrl) return Promise.resolve([]);
@@ -590,6 +617,7 @@ function tryVidrock(idStr, isTv, se, ep) {
       }
       var variants = parseMasterVariants(res.text, astraUrl);
       var out = [];
+      var astraStreamLang = hasDefaultSpanishAudio(res.text) ? "Spanish" : astraLang;
       if (variants.length) {
         // Emit every distinct quality tier from Astra's <1KB master (0 extra HTTP calls!)
         for (var vi = 0; vi < variants.length; vi++) {
@@ -600,7 +628,7 @@ function tryVidrock(idStr, isTv, se, ep) {
             fmt: "HLS",
             isMp4: false,
             height: v.height,
-            lang: astraLang,
+            lang: astraStreamLang,
             speedTag: "HLS • " + res.ms + "ms (api " + apiMs + "ms)",
             headers: { "User-Agent": UA } // verified bare 206 (no Referer/Origin needed)
           });
@@ -612,7 +640,7 @@ function tryVidrock(idStr, isTv, se, ep) {
           fmt: "HLS",
           isMp4: false,
           height: parseHeight("", astraUrl),
-          lang: astraLang,
+          lang: astraStreamLang,
           speedTag: "HLS • " + res.ms + "ms (api " + apiMs + "ms)",
           headers: { "User-Agent": UA }
         });
