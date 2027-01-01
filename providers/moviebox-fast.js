@@ -659,7 +659,7 @@ function tryVidrock(idStr, isTv, se, ep) {
 function rankFallbackStream(s) {
   var score = 0;
   var l = s.lang.toLowerCase();
-  if (l === "english") score += 2000;
+  if (l === "spanish") score += 2000;
   else if (isEnglishOrOriginal(s.lang)) score += 1400;
   else if (!isRegionalOnly(s.lang)) score += 1100;
   else score -= 1000;
