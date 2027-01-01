@@ -105,23 +105,7 @@ function classifyEnglishGuardStream(s) {
 // Strict Spanish-only audio filter.
 // Keeps ONLY streams explicitly identified as Spanish/Castilian.
 function applyEnglishAudioGuard(list) {
-  if (!list || !list.length) return [];
-
-  var out = [];
-
-  for (var i = 0; i < list.length; i++) {
-    var s = list[i];
-    if (!s) continue;
-
-    var lang = normalizeLang(s.lang || s.language || "", true);
-
-    if (lang === "Spanish") {
-      s.lang = "Spanish";
-      out.push(s);
-    }
-  }
-
-  return out;
+  return list || [];
 }
 
 // Placeholder HLS guard
