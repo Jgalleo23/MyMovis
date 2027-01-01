@@ -35,7 +35,7 @@ var ENABLE_VIDORA = false;
 var ENABLE_MOVYSX = false;
 
 // Non-English keyword audio guard (drops explicitly tagged non-English dubs; keeps English, Original, Unknown, Dual-Audio, Japanese)
-var ENGLISH_AUDIO_ONLY = false;
+var ENGLISH_AUDIO_ONLY = true;
 
 var BANNED_AUDIO_TOKENS = {
   hindi: 1, hin: 1, tamil: 1, tam: 1, telugu: 1, tel: 1,
@@ -102,18 +102,26 @@ function classifyEnglishGuardStream(s) {
 }
 
 // Pure ES5 O(n) fail-safe non-English keyword filter (keeps English, Original, Unknown, Dual-Audio, Japanese)
+// Strict Spanish-only audio filter.
+// Keeps ONLY streams explicitly identified as Spanish/Castilian.
 function applyEnglishAudioGuard(list) {
-  if (!ENGLISH_AUDIO_ONLY || !list || !list.length) return list || [];
-  try {
-    var out = [];
-    for (var i = 0; i < list.length; i++) {
-      var s = list[i];
-      if (classifyEnglishGuardStream(s) !== "banned") out.push(s);
+  if (!list || !list.length) return [];
+
+  var out = [];
+
+  for (var i = 0; i < list.length; i++) {
+    var s = list[i];
+    if (!s) continue;
+
+    var lang = normalizeLang(s.lang || s.language || "", true);
+
+    if (lang === "Spanish") {
+      s.lang = "Spanish";
+      out.push(s);
     }
-    return out;
-  } catch (e) {
-    return list;
   }
+
+  return out;
 }
 
 // Placeholder HLS guard
@@ -566,8 +574,8 @@ function tryVidrock(idStr, isTv, se, ep) {
       } catch (e) {}
     }
 
-    var astraLang = astraEnt ? normalizeLang(astraEnt.language || "English") : "English";
-    var lyraLang = lyraEnt ? normalizeLang(lyraEnt.language || "English") : "English";
+    var astraLang = astraEnt ? normalizeLang(astraEnt.language || "") : "Unknown";
+    var lyraLang = lyraEnt ? normalizeLang(lyraEnt.language || "") : "Unknown";
 
     function verifyLyraOnly() {
       if (!lyraUrl) return Promise.resolve([]);
