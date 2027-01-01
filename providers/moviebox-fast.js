@@ -118,62 +118,87 @@ function resolveUrl(base, rel) {
   var clean = base.split("#")[0].split("?")[0];
   return clean.slice(0, clean.lastIndexOf("/") + 1) + rel;
 }
-// Detect audio renditions linked to the video variants.
-function hasSpainAudio(master) {
+// 2 = Espanol de Espana, 1 = Espanol sin region indicada, 0 = otro idioma.
+function audioPreference(language, name) {
+  var lang = String(language || "").trim().toLowerCase().replace(/_/g, "-");
+  var label = String(name || "").trim().toLowerCase().replace(/ñ/g, "n");
+  var combined = lang + " " + label;
+  if (/latino|latin|latam|mexican|mexico|espanol latino/.test(combined)) return 0;
+  if (/^es-/.test(lang) && !/^es-es$/.test(lang)) return 0;
+  if (/^(en|eng|english|ja|jpn|japanese|fr|fra|french)(-|$)/.test(lang)) return 0;
+  if (lang === "es-es" || /\b(castellano|castilian)\b|espanol.*(espana|spain)|spanish.*(espana|spain)/.test(label) ||
+      /^(castellano|castilian)$/.test(lang)) return 2;
+  if (/^(es|spa|spanish|espanol)$/.test(lang) ||
+      /^(es|spa|spanish|espanol)(\s*\([^)]*\))?$/.test(label)) return 1;
+  return 0;
+}
+function attribute(line, key) {
+  var re = new RegExp('(?:[:,])' + key + '=(?:"([^"]*)"|([^,]*))', 'i');
+  var m = line.match(re);
+  return m ? (m[1] !== undefined ? m[1] : m[2]).trim() : "";
+}
+// Only consider audio groups actually referenced by a video variant.
+function masterAudioPreference(master) {
   var lines = String(master || "").split(/\r?\n/);
-  var groups = {}, used = {};
+  var used = {}, tracks = [], hasAudio = false;
   for (var i = 0; i < lines.length; i++) {
     var line = lines[i].trim();
-    if (/^#EXT-X-MEDIA:/i.test(line) && /(?:[:,])TYPE=AUDIO(?:,|$)/i.test(line)) {
-      var group = line.match(/(?:[:,])GROUP-ID="([^"]+)"/i);
-      var lang = line.match(/(?:[:,])LANGUAGE="([^"]+)"/i);
-      var name = line.match(/(?:[:,])NAME="([^"]+)"/i);
-      var label = name ? name[1] : "";
-      if (group && !/latino|latin|es[-_]419|es[-_]mx/i.test(label + " " + (lang ? lang[1] : "")) &&
-          ((lang && /^es[-_]es$/i.test(lang[1])) || /\b(castellano|castilian)\b/i.test(label))) {
-        groups["$" + group[1]] = true;
-      }
+    if (/^#EXT-X-MEDIA:/i.test(line) && attribute(line, "TYPE").toUpperCase() === "AUDIO") {
+      hasAudio = true;
+      tracks.push({
+        group: attribute(line, "GROUP-ID"),
+        score: audioPreference(attribute(line, "LANGUAGE"), attribute(line, "NAME"))
+      });
     }
     if (/^#EXT-X-STREAM-INF:/i.test(line)) {
-      var audio = line.match(/(?:[:,])AUDIO="([^"]+)"/i);
-      if (audio) used["$" + audio[1]] = true;
+      var group = attribute(line, "AUDIO");
+      if (group) used["$" + group] = true;
     }
   }
-  for (var key in groups) {
-    if (Object.prototype.hasOwnProperty.call(groups, key) && used[key]) return true;
+  var best = 0;
+  for (var j = 0; j < tracks.length; j++) {
+    if (tracks[j].group && used["$" + tracks[j].group]) {
+      best = Math.max(best, tracks[j].score);
+    }
   }
-  return false;
+  return { score: best, hasAudio: hasAudio };
 }
-function requestText(url, headers) {
-  return fetch(url, { headers: headers }).then(function (r) {
+function requestText(url, headers, timeout) {
+  var request = fetch(url, { headers: headers }).then(function (r) {
     if (!r.ok) throw new Error("HTTP " + r.status);
     return r.text();
+  });
+  if (typeof setTimeout !== "function" || typeof clearTimeout !== "function") return request;
+  return new Promise(function (resolve, reject) {
+    var timer = setTimeout(function () { reject(new Error("timeout")); }, timeout);
+    request.then(function (body) { clearTimeout(timer); resolve(body); },
+      function (err) { clearTimeout(timer); reject(err); });
   });
 }
 function inspectEntry(entry, label) {
   if (!entry || !entry.url) return Promise.resolve([]);
   var url = decodeUrl(entry.url);
   if (!safeUrl(url)) return Promise.resolve([]);
-  return requestText(url, { "User-Agent": UA }).then(function (body) {
+  return requestText(url, { "User-Agent": UA }, 5000).then(function (body) {
     var master = String(body || "").replace(/^\s+/, "");
     if (master.indexOf("#EXTM3U") !== 0 || /placeholder|stand-in|stand_in/i.test(master)) return [];
-    var confirmed = hasSpainAudio(master);
-    // Generic Spanish metadata cannot establish the regional dub.
-    // Accept an explicit Spain label only when no audio groups are listed.
-    var hasAudioGroups = /#EXT-X-MEDIA:[^\n]*TYPE=AUDIO/i.test(master);
-    var apiLabel = String(entry.language || "").trim();
-    if (!confirmed && !hasAudioGroups && /^(es[-_]es|castellano|castilian)$/i.test(apiLabel)) confirmed = true;
-    if (!confirmed) return [];
-    // Keep the master URL so the player retains audio renditions.
+    var audio = masterAudioPreference(master);
+    var score = audio.score;
+    // Without separate audio groups, use the API's language metadata.
+    if (!audio.hasAudio) score = audioPreference(entry.language || entry.lang, "");
+    if (!score) return [];
+    var language = score === 2 ? "Espanol (Espana)" : "Espanol";
+    // Keep the master URL so the player can select the audio track.
     return [{
       name: "MovieBox Fast",
-      title: "MovieBox Fast - Espanol - " + label,
+      title: "MovieBox Fast - " + language + " - " + label,
       url: url,
       quality: "Auto",
-      language: "Espanol",
+      language: language,
       provider: "MovieBox Fast",
       type: "hls",
-      headers: { "User-Agent": UA }
+      headers: { "User-Agent": UA },
+      audioScore: score
     }];
   }).catch(function () { return []; });
 }
@@ -188,14 +213,20 @@ function getStreams(tmdbId, mediaType, season, episode) {
     "Origin": VIDROCK_SITE,
     "Accept": "application/json",
     "Accept-Language": "es-ES,es;q=0.9"
-  }).then(function (body) {
+  }, 6000).then(function (body) {
     var data = JSON.parse(body);
     return Promise.all([
       inspectEntry(data.Astra, "Astra"),
       inspectEntry(data.Lyra, "Lyra")
     ]);
   }).then(function (results) {
-    return results[0].concat(results[1]).slice(0, MAX_RESULTS);
+    var streams = results[0].concat(results[1]);
+    streams.sort(function (a, b) { return b.audioScore - a.audioScore; });
+    return streams.slice(0, MAX_RESULTS).map(function (s) {
+      delete s.audioScore;
+      return s;
+    });
   }).catch(function () { return []; });
 }
 module.exports = { getStreams: getStreams };
+
