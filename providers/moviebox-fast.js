@@ -1,4 +1,4 @@
-// MovieBox Fast v1.4.0 — Ultra-fast unified single-section Nuvio plugin (English-first, 2-hop waterfall)
+// MovieBox Fast v1.4.0 — Ultra-fast unified single-section Nuvio plugin (Castilian Spanish only)
 // Universal ES5 + Promise chains: compatible with NuvioMobile QuickJS, NuvioTV timerless QuickJS,
 // NuvioTVSmart (LG webOS 5+/6+, Samsung Tizen 5.5 Node 4.4.3 / 6+), and NuvioDesktop.
 //   Step 1: VidRock API (Astra + Lyra only; Nova skipped) -> parse ALL variants from Astra's <1KB master.m3u8
@@ -34,8 +34,8 @@ var MAX_RESULTS = 8;
 var ENABLE_VIDORA = false;
 var ENABLE_MOVYSX = false;
 
-// Non-English keyword audio guard (drops explicitly tagged non-English dubs; keeps English, Original, Unknown, Dual-Audio, Japanese)
-var ENGLISH_AUDIO_ONLY = true;
+// Spanish-only audio guard: only streams explicitly identified as Spanish/Castilian are returned.
+var SPANISH_AUDIO_ONLY = true;
 
 var BANNED_AUDIO_TOKENS = {
   hindi: 1, hin: 1, tamil: 1, tam: 1, telugu: 1, tel: 1,
@@ -56,10 +56,10 @@ var BANNED_AUDIO_PHRASES = [
   " telugu dub ", " telugu dubbed ",
   " french dub ", " german dub ", " spanish dub "
 ];
-var ENGLISH_AUDIO_TOKENS = { spa: 1, spanish: 1, castellano: 1, es: 1 };
-var ENGLISH_AUDIO_PHRASES = [" spa dub ", " spanish dub ", " castellano audio "];
+var SPANISH_AUDIO_TOKENS = { spa: 1, spanish: 1, castellano: 1, espanol: 1, es: 1 };
+var SPANISH_AUDIO_PHRASES = [" spa dub ", " spanish dub ", " castellano audio ", " audio espanol ", " doblaje castellano "];
 
-function classifyEnglishGuardStream(s) {
+function classifySpanishGuardStream(s) {
   var fields = [
     s && s.lang,
     s && s.language,
@@ -72,7 +72,7 @@ function classifyEnglishGuardStream(s) {
   ];
   var padded = " ";
   var hasBanned = false;
-  var hasEnglish = false;
+  var hasSpanish = false;
   for (var f = 0; f < fields.length; f++) {
     var raw = String(fields[f] || "").toLowerCase();
     if (!raw) continue;
@@ -84,15 +84,15 @@ function classifyEnglishGuardStream(s) {
         tok += raw.charAt(i);
       } else if (tok) {
         if (BANNED_AUDIO_TOKENS[tok]) hasBanned = true;
-        if (ENGLISH_AUDIO_TOKENS[tok]) hasEnglish = true;
+        if (SPANISH_AUDIO_TOKENS[tok]) hasSpanish = true;
         padded += tok + " ";
         tok = "";
       }
     }
   }
-  if (hasEnglish) return "spanish";
-  for (var ep = 0; ep < ENGLISH_AUDIO_PHRASES.length; ep++) {
-    if (padded.indexOf(ENGLISH_AUDIO_PHRASES[ep]) !== -1) return "spanish";
+  if (hasSpanish) return "spanish";
+  for (var ep = 0; ep < SPANISH_AUDIO_PHRASES.length; ep++) {
+    if (padded.indexOf(SPANISH_AUDIO_PHRASES[ep]) !== -1) return "spanish";
   }
   if (hasBanned) return "banned";
   for (var bp = 0; bp < BANNED_AUDIO_PHRASES.length; bp++) {
@@ -101,18 +101,18 @@ function classifyEnglishGuardStream(s) {
   return "unknown";
 }
 
-// Pure ES5 O(n) fail-safe non-English keyword filter (keeps English, Original, Unknown, Dual-Audio, Japanese)
-function applyEnglishAudioGuard(list) {
-  if (!ENGLISH_AUDIO_ONLY || !list || !list.length) return list || [];
+// Strict ES5 Spanish-only filter: discard English, other languages and unknown-language streams.
+function applySpanishAudioGuard(list) {
+  if (!SPANISH_AUDIO_ONLY || !list || !list.length) return list || [];
   try {
     var out = [];
     for (var i = 0; i < list.length; i++) {
       var s = list[i];
-      if (classifyEnglishGuardStream(s) !== "banned") out.push(s);
+      if (classifySpanishGuardStream(s) === "spanish") out.push(s);
     }
     return out;
   } catch (e) {
-    return list;
+    return [];
   }
 }
 
@@ -312,7 +312,7 @@ function normalizeLang(raw, strictUnknown) {
   var low = s.toLowerCase();
   if (/\b(en|eng|english)\b/.test(low)) return "English";
   if (/\b(ja|jpn|japanese)\b/.test(low)) return "Japanese";
-  if (/\b(es|spa|spanish)\b/.test(low)) return "Spanish";
+  if (/\b(es|spa|spanish|castellano|espanol|espanol)\b/.test(low)) return "Spanish";
   if (/\b(fr|fre|fra|french)\b/.test(low)) return "French";
   if (/\b(ko|kor|korean)\b/.test(low)) return "Korean";
   if (/\b(original)\b/.test(low)) return "Original";
@@ -566,8 +566,8 @@ function tryVidrock(idStr, isTv, se, ep) {
       } catch (e) {}
     }
 
-    var astraLang = astraEnt ? normalizeLang(astraEnt.language || "English") : "English";
-    var lyraLang = lyraEnt ? normalizeLang(lyraEnt.language || "English") : "English";
+    var astraLang = astraEnt ? normalizeLang(astraEnt.language || "Unknown", true) : "Unknown";
+    var lyraLang = lyraEnt ? normalizeLang(lyraEnt.language || "Unknown", true) : "Unknown";
 
     function verifyLyraOnly() {
       if (!lyraUrl) return Promise.resolve([]);
@@ -780,7 +780,7 @@ function fetchMovyShard(shard, qs, seed, tmdbIdNum) {
         "Referer": MOVY_REFERER,
         "Origin": MOVY_ORIGIN,
         "Accept": "application/json, text/plain, */*",
-        "Accept-Language": "en-US,en;q=0.9"
+        "Accept-Language": "es-ES,es;q=0.9"
       }
     }).then(function (r) { return r.ok ? r.text() : null; }),
     MOVY_MS
@@ -826,7 +826,7 @@ function tryMovysxFallback(idStr, tmdbIdNum, isTv, se, ep) {
         "User-Agent": UA,
         "Referer": MOVY_REFERER,
         "Origin": MOVY_ORIGIN,
-        "Accept-Language": "en-US,en;q=0.9"
+        "Accept-Language": "es-ES,es;q=0.9"
       }
     }).then(function (r) {
       if (!r.ok) throw new Error("seed HTTP " + r.status);
@@ -853,7 +853,7 @@ function tryMovysxFallback(idStr, tmdbIdNum, isTv, se, ep) {
 // ── Output Formatter (ASCII rank prefix keeps #1 at TOP under NuvioMobile UTF-16 sort) ──
 
 function formatStreams(list) {
-  var guarded = applyEnglishAudioGuard(list).slice();
+  var guarded = applySpanishAudioGuard(list).slice();
   // Higher resolution always comes first (2160p > 1080p > 720p > 480p)
   guarded.sort(function (a, b) {
     return (b.height || 0) - (a.height || 0);
@@ -906,5 +906,6 @@ function getStreams(tmdbId, mediaType, season, episode) {
 module.exports = {
   getStreams: getStreams,
   formatStreams: formatStreams,
-  applyEnglishAudioGuard: applyEnglishAudioGuard
+  applySpanishAudioGuard: applySpanishAudioGuard,
+  applyEnglishAudioGuard: applySpanishAudioGuard
 };
